@@ -11,7 +11,7 @@
 
 #include <ESP_Knob.h>
 #include <Button.h>
-// #include <ui.h>
+#include <ui_interface/ui_interface.h>
 #include <NimBLEDevice.h>
 #include <ble/nimble.h>
 
@@ -27,9 +27,6 @@ lv_obj_t *labelIAQ;
 lv_obj_t *labelGasResistance;
 
 
-#define SERVER_NAME "ESP32-NimBLE-Server"
-#define SERVICE_UUID "12345678-0000-1000-8000-00805F9B34FB"
-#define CHAR_UUID "12345678-0001-1000-8000-00805F9B34FB"
 /**
 /* To use the built-in examples and demos of LVGL uncomment the includes below respectively.
  * You also need to copy `lvgl/examples` to `lvgl/src/examples`. Similarly for the demos `lvgl/demos` to `lvgl/src/demos`.
@@ -43,37 +40,6 @@ lv_obj_t *labelGasResistance;
 
 using namespace esp_panel::drivers;
 using namespace esp_panel::board;
-
-
-
-
-class ClientCallbacks : public NimBLEClientCallbacks {
-    void onConnect(NimBLEClient* pclient) override {
-        Serial.println("✅ Connected to server");
-    }
-    void onDisconnect(NimBLEClient* pclient, int reason) override {
-        Serial.println("❌ Disconnected from server");
-    }
-};
-
-
-class MyScanCallbacks : public NimBLEScanCallbacks {
-public:
-    void onResult(const NimBLEAdvertisedDevice* dev) override {
-        Serial.print("🔍 Found device: ");
-        Serial.println(dev->toString().c_str());
-
-        if (dev->getName() == SERVER_NAME) {
-            Serial.println("✅ Target server found!");
-            targetDevice = dev;
-            NimBLEDevice::getScan()->stop();
-        }
-    }
-
-    void onScanEnd(const NimBLEScanResults results)  {
-        Serial.println("SCAN END");
-    }
-};
 
 
 
@@ -142,44 +108,6 @@ void notifyCallback(
     lv_label_set_text(labelIAQ, buf);
     lvgl_port_unlock();
     Serial.printf("✅ Parsed -> Temp: %.2f  Hum: %.2f Press %2.f Gas R %2.f IAQ: %.2f\n", temperature, humidity, pressure, gasResistance, iaq);
-}
-
-void connectToServer() {
-    Serial.println("🔗 Connecting...");
-    client = NimBLEDevice::createClient();
-
-    if(!client->connect(targetDevice)) {
-        Serial.println("❌ Failed to connect!");
-        return;
-    }
-
-    Serial.println("✅ Connected!");
-
-    NimBLERemoteService* svc = client->getService(SERVICE_UUID);
-    if (!svc) {
-        Serial.println("❌ Service not found!");
-        return;
-    }
-
-    NimBLERemoteCharacteristic* ch = svc->getCharacteristic("12345678-0001-1000-8000-00805F9B34FB");
-    if (!ch) {
-        Serial.println("❌ Characteristic not found!");
-        return;
-    }
-
-    // Read value
-    std::string value = ch->readValue();
-    Serial.println("📥 Read: " + String(value.c_str()));
-
-    // Write a message
-    ch->writeValue("Hello back!");
-    Serial.println("📤 Wrote: Hello back!");
-
-    // ✅ SUBSCRIBE to notifications
-    if (ch->canNotify()) {
-        ch->subscribe(true, notifyCallback);
-        Serial.println("📡 Subscribed for notifications");
-    }
 }
 
 
@@ -263,22 +191,14 @@ void setup()
     btn->attachLongPressStartEventCb(&LongPressStartCb, NULL);
 
     delay(5000);
-    Serial.println("Starting BLE client...");
-    NimBLEDevice::init("knob");
-
-    NimBLEScan* scan = NimBLEDevice::getScan();
-    scan->setScanCallbacks(new MyScanCallbacks());
-    scan->setActiveScan(true);
-    scan->setWindow(15);
-    Serial.println("📡 Scanning...");
-    // NimBLEDevice::getScan()->start(0, true, true);
-    scan->start(0, false);   // NON-BLOCKING
     
-
+    
+    startBLEScan();
 
     Serial.println("Creating UI");
     /* Lock the mutex due to the LVGL APIs are not thread-safe */
     lvgl_port_lock(-1);
+    ui_create_water_background();
 
     labelGasResistance = lv_label_create(lv_scr_act());
     lv_label_set_text(labelGasResistance, "Gas R: --");
@@ -305,11 +225,6 @@ void setup()
     lv_obj_set_style_text_font(labelIAQ, &lv_font_montserrat_30, 0);
     // lv_obj_align(labelIAQ, LV_ALIGN_CENTER, 0, 80);
 
-    // lv_obj_align(labelGasResistance, LV_ALIGN_CENTER, 0, -80);  // first label
-    // lv_obj_align_to(labelTemperature, labelGasResistance, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
-    // lv_obj_align_to(labelHumidity, labelTemperature, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
-    // lv_obj_align_to(labelPressure, labelHumidity, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
-    // lv_obj_align_to(labelIAQ, labelPressure, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
 
     int yStart = -80;   // first label offset from center
     int spacing = 40;   // vertical space between labels
@@ -320,43 +235,7 @@ void setup()
     lv_obj_align(labelPressure, LV_ALIGN_CENTER, 0, yStart + spacing*3);
     lv_obj_align(labelIAQ, LV_ALIGN_CENTER, 0, yStart + spacing*4);
 
-    
 
-    /**
-     * Create the simple labels
-     */
-    // lv_obj_t *label_1 = lv_label_create(lv_scr_act());
-    // lv_label_set_text(label_1, "Hello World!");
-    // lv_obj_set_style_text_font(label_1, &lv_font_montserrat_30, 0);
-    // lv_obj_align(label_1, LV_ALIGN_CENTER, 0, -20);
-    // lv_obj_t *label_2 = lv_label_create(lv_scr_act());
-    // lv_label_set_text_fmt(
-    //     label_2, "ESP32_Display_Panel(%d.%d.%d)",
-    //     ESP_PANEL_VERSION_MAJOR, ESP_PANEL_VERSION_MINOR, ESP_PANEL_VERSION_PATCH
-    // );
-    // lv_obj_set_style_text_font(label_2, &lv_font_montserrat_16, 0);
-    // lv_obj_align_to(label_2, label_1, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
-    // lv_obj_t *label_3 = lv_label_create(lv_scr_act());
-    // lv_label_set_text_fmt(label_3, "LVGL(%d.%d.%d)", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
-    // lv_obj_set_style_text_font(label_3, &lv_font_montserrat_16, 0);
-    // lv_obj_align_to(label_3, label_2, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
-
-    /**
-     * Try an example. Don't forget to uncomment header.
-     * See all the examples online: https://docs.lvgl.io/master/examples.html
-     * source codes: https://github.com/lvgl/lvgl/tree/e7f88efa5853128bf871dde335c0ca8da9eb7731/examples
-     */
-    //  lv_example_btn_1();
-
-    /**
-     * Or try out a demo.
-     * Don't forget to uncomment header and enable the demos in `lv_conf.h`. E.g. `LV_USE_DEMO_WIDGETS`
-     */
-    // lv_demo_widgets();
-    // lv_demo_benchmark();
-    // lv_demo_music();
-    // lv_demo_stress();
-    // ui_init();
 
     /* Release the mutex */
     lvgl_port_unlock();
@@ -364,14 +243,9 @@ void setup()
 
 void loop()
 {   
-    
+    targetDevice = getTargetDevice();
     if (targetDevice != nullptr && (client == nullptr || !client->isConnected())) {
-        connectToServer();
-    } else {
-        // bool scan = NimBLEDevice::getScan()->start(0, false);
-        // Serial.println(scan);
-        // Serial.println(client->isConnected());
-    }
-    // Serial.println("IDLE loop");
+        client = connectToServer(notifyCallback);
+    } 
     delay(1000);
 }

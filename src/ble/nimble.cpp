@@ -37,13 +37,35 @@ public:
     }
 };
 
-void connectToServer(NimBLERemoteCharacteristic::notify_callback notifyCallback) {
+const NimBLEAdvertisedDevice* getTargetDevice(){
+    return targetDevice;
+}
+
+NimBLEClient* getClient(){
+    return client;
+}
+
+void startBLEScan(){
+    Serial.println("Starting BLE client...");
+    NimBLEDevice::init("knob");
+
+    NimBLEScan* scan = NimBLEDevice::getScan();
+    scan->setScanCallbacks(new MyScanCallbacks());
+    scan->setActiveScan(true);
+    scan->setWindow(15);
+    Serial.println("📡 Scanning...");
+    // NimBLEDevice::getScan()->start(0, true, true);
+    scan->start(0, false);   // NON-BLOCKING
+}
+
+
+NimBLEClient* connectToServer(NimBLERemoteCharacteristic::notify_callback notifyCallback) {
     Serial.println("🔗 Connecting...");
     client = NimBLEDevice::createClient();
 
     if(!client->connect(targetDevice)) {
         Serial.println("❌ Failed to connect!");
-        return;
+        return nullptr;
     }
 
     Serial.println("✅ Connected!");
@@ -51,13 +73,13 @@ void connectToServer(NimBLERemoteCharacteristic::notify_callback notifyCallback)
     NimBLERemoteService* svc = client->getService(SERVICE_UUID);
     if (!svc) {
         Serial.println("❌ Service not found!");
-        return;
+        return nullptr;
     }
 
     NimBLERemoteCharacteristic* ch = svc->getCharacteristic("12345678-0001-1000-8000-00805F9B34FB");
     if (!ch) {
         Serial.println("❌ Characteristic not found!");
-        return;
+        return nullptr;
     }
 
     // Read value
@@ -73,4 +95,6 @@ void connectToServer(NimBLERemoteCharacteristic::notify_callback notifyCallback)
         ch->subscribe(true, notifyCallback);
         Serial.println("📡 Subscribed for notifications");
     }
+
+    return client;
 }

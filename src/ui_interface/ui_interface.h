@@ -1,0 +1,1 @@
+void ui_create_water_background(void);
